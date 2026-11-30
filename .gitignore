@@ -1,0 +1,15 @@
+# Local configuration
+/config
+
+# Backup files and directories
+*.sql
+*.sql.gz
+*.tar
+*.tar.gz
+*.zip
+
+# Log files
+*.log
+
+# Temporary files
+*.tmp
