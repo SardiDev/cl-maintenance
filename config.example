@@ -1,0 +1,6 @@
+# WordPress installations
+# Format: installation_name=absolute_path
+
+web-principal=/var/www/web-principal
+tienda=/var/www/tienda
+blog=/var/www/blog

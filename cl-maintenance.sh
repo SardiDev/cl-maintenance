@@ -72,6 +72,40 @@ cl_detect_current_wordpress() {
     fi
 }
 
+# Load WordPress installations from the configuration file.
+cl_load_config() {
+    local config_file="config.example"
+    local line installation_name installation_path
+
+    if [[ ! -f "$config_file" ]]; then
+        echo "Error: No se encuentra el archivo de configuración."
+        return 1
+    fi
+
+    declare -gA CL_INSTALLATIONS=()
+
+    while IFS= read -r line; do
+        if [[ -z "$line" || "$line" == \#* ]]; then
+            continue
+        fi
+
+        IFS='=' read -r installation_name installation_path <<< "$line"
+
+        CL_INSTALLATIONS["$installation_name"]="$installation_path"
+    done < "$config_file"
+}
+
+# Get the path of a configured WordPress installation.
+cl_get_installation_path() {
+    local installation_name="$1"
+
+    if [[ -z "${CL_INSTALLATIONS[$installation_name]+x}" ]]; then
+        return 1
+    fi
+
+    printf '%s\n' "${CL_INSTALLATIONS[$installation_name]}"
+}
+
 # Main function.
 cl_main() {
     cl_show_info
