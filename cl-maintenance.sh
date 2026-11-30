@@ -31,19 +31,45 @@ cl_check_command() {
 #Check required project dependencies.
 cl_check_dependencies(){
     if ! cl_check_command "wp"; then
-    echo "Error: WP-CLI no está instalado."
-    return 1
-fi
+        echo "Error: WP-CLI no está instalado."
+        return 1
+    fi
 
-if ! cl_check_command "php"; then
-    echo "Error: PHP no está instalado."
-    return 1
-fi
+    if ! cl_check_command "php"; then
+        echo "Error: PHP no está instalado."
+        return 1
+    fi
 
-if ! cl_check_command "tar"; then
-    echo "Error: tar no está instalado."
-    return 1
-fi
+    if ! cl_check_command "tar"; then
+        echo "Error: tar no está instalado."
+        return 1
+    fi
+}
+
+# Check if a directory contains a WordPress installation.
+cl_is_wordpress() {
+    local wordpress_path="$1"
+
+    if [[ -f "$wordpress_path/wp-load.php" && \
+          -d "$wordpress_path/wp-admin" && \
+          -d "$wordpress_path/wp-includes" ]]; then
+        return 0
+    else
+        return 1
+    fi
+}
+
+# Detect WordPress in the current working directory.
+cl_detect_current_wordpress() {
+    local current_path="$PWD"
+
+    if cl_is_wordpress "$current_path"; then
+        echo "Instalación de WordPress detectada: $current_path"
+        return 0
+    else
+        echo "No se ha detectado WordPress en el directorio actual."
+        return 1
+    fi
 }
 
 # Main function.
@@ -55,6 +81,12 @@ cl_main() {
     fi
 
     echo "Todas las dependencias están instaladas."
+
+    if cl_detect_current_wordpress; then
+        echo "Continuando con la instalación detectada."
+    else
+        echo "Será necesario seleccionar una instalación de WordPress."
+    fi
 }
 
 # Start the application only when executed directly.
