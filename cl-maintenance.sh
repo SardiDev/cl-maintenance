@@ -9,6 +9,11 @@ set -Eeuo pipefail
 CL_SCRIPT_NAME="cl-maintenance"
 CL_SCRIPT_VERSION="0.1.0"
 
+# Project paths
+CL_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CL_CONFIG_DIR="${CL_SCRIPT_DIR}/config"
+CL_CONFIG_FILE="${CL_CONFIG_DIR}/cl-maintenance.conf"
+
 # Display application information.
 cl_show_info() {
     echo "======================================"
@@ -64,6 +69,9 @@ cl_detect_current_wordpress() {
     local current_path="$PWD"
 
     if cl_is_wordpress "$current_path"; then
+        CL_SELECTED_INSTALLATION="directorio actual"
+        CL_SELECTED_PATH="$current_path"
+
         echo "Instalación de WordPress detectada: $current_path"
         return 0
     else
@@ -72,27 +80,171 @@ cl_detect_current_wordpress() {
     fi
 }
 
+# Create the initial configuration file.
+cl_setup_config() {
+    local installation_name
+    local installation_path
+    local add_another
+    local installation_count=0
+    local -A added_names=()
+    local temp_file
+
+    if [[ -e "$CL_CONFIG_FILE" ]]; then
+        echo "Error: El archivo de configuración ya existe."
+        return 1
+    fi
+
+    if ! mkdir -p "$CL_CONFIG_DIR"; then
+        echo "Error: No se pudo crear el directorio de configuración."
+        return 1
+    fi
+
+    if ! temp_file=$(mktemp "${CL_CONFIG_DIR}/.cl-maintenance.conf.XXXXXX"); then
+        echo "Error: No se pudo crear el archivo temporal de configuración."
+        return 1
+    fi
+
+    echo "Configuración inicial de cl-maintenance"
+    echo "Añade las instalaciones WordPress que quieras administrar."
+
+    while true; do
+        if ! read -r -p "Nombre de la instalación: " installation_name; then
+            echo
+            break
+        fi
+
+        if [[ ! "$installation_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "Error: El nombre solo puede contener letras, números, guiones y guiones bajos."
+            continue
+        fi
+
+        if [[ -n "${added_names[$installation_name]+x}" ]]; then
+            echo "Error: Ya existe una instalación con ese nombre."
+            continue
+        fi
+
+        if ! read -r -p "Ruta absoluta de WordPress: " installation_path; then
+            echo
+            break
+        fi
+
+        if [[ "$installation_path" != /* ]]; then
+            echo "Error: La ruta debe ser absoluta."
+            continue
+        fi
+
+        if [[ ! -d "$installation_path" ]]; then
+            echo "Error: El directorio indicado no existe."
+            continue
+        fi
+
+        if ! cl_is_wordpress "$installation_path"; then
+            echo "Error: No se ha encontrado una instalación de WordPress en esa ruta."
+            continue
+        fi
+
+        if ! printf '%s=%s\n' "$installation_name" "$installation_path" >> "$temp_file"; then
+            rm -f "$temp_file"
+            echo "Error: No se pudo guardar la instalación."
+            return 1
+        fi
+
+        added_names["$installation_name"]=1
+        installation_count=$((installation_count + 1))
+
+        echo "Instalación '$installation_name' guardada."
+
+        if ! read -r -p "¿Quieres añadir otra instalación? [s/N]: " add_another; then
+            echo
+            break
+        fi
+
+        if [[ ! "$add_another" =~ ^[sS]([iI])?$ ]]; then
+            break
+        fi
+    done
+
+    if [[ "$installation_count" -eq 0 ]]; then
+        rm -f "$temp_file"
+        echo "Error: No se ha añadido ninguna instalación. Configuración cancelada."
+        return 1
+    fi
+
+    if ! mv -- "$temp_file" "$CL_CONFIG_FILE"; then
+        rm -f "$temp_file"
+        echo "Error: No se pudo guardar la configuración definitiva."
+        return 1
+    fi
+
+    echo "Configuración guardada correctamente."
+}
+
 # Load WordPress installations from the configuration file.
 cl_load_config() {
-    local config_file="config.example"
-    local line installation_name installation_path
+    local line
+    local installation_name
+    local installation_path
+    local extra
+    local line_number=0
 
-    if [[ ! -f "$config_file" ]]; then
+    if [[ ! -f "$CL_CONFIG_FILE" ]]; then
         echo "Error: No se encuentra el archivo de configuración."
         return 1
     fi
 
     declare -gA CL_INSTALLATIONS=()
+    declare -ga CL_INSTALLATION_NAMES=()
 
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line_number=$((line_number + 1))
+
         if [[ -z "$line" || "$line" == \#* ]]; then
             continue
         fi
 
-        IFS='=' read -r installation_name installation_path <<< "$line"
+        IFS='=' read -r installation_name installation_path extra <<< "$line"
+
+        if [[ ! "$installation_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "Error: Nombre de instalación no válido en la línea $line_number."
+            return 1
+        fi
+
+        if [[ -z "$installation_path" || -n "$extra" ]]; then
+            echo "Error: Ruta no válida en la línea $line_number."
+            return 1
+        fi
+
+        if [[ "$installation_path" != /* ]]; then
+            echo "Error: La ruta de la línea $line_number no es absoluta."
+            return 1
+        fi
+
+        if [[ ! -d "$installation_path" ]]; then
+            echo "Error: No existe el directorio de la línea $line_number: $installation_path"
+            return 1
+        fi
+
+        if ! cl_is_wordpress "$installation_path"; then
+            echo "Error: No se ha encontrado WordPress en la ruta de la línea $line_number."
+            return 1
+        fi
+
+        if [[ -n "${CL_INSTALLATIONS[$installation_name]+x}" ]]; then
+            echo "Error: Nombre de instalación duplicado: $installation_name."
+            return 1
+        fi
 
         CL_INSTALLATIONS["$installation_name"]="$installation_path"
-    done < "$config_file"
+        CL_INSTALLATION_NAMES+=("$installation_name")
+
+    done < "$CL_CONFIG_FILE"
+
+    if [[ ${#CL_INSTALLATIONS[@]} -eq 0 ]]; then
+        echo "Error: No hay instalaciones configuradas."
+        return 1
+    fi
+
+    return 0
 }
 
 # Get the path of a configured WordPress installation.
@@ -106,21 +258,71 @@ cl_get_installation_path() {
     printf '%s\n' "${CL_INSTALLATIONS[$installation_name]}"
 }
 
+# Display configured WordPress installations and let the user choose one.
+cl_select_installation() {
+    local installation_name
+    local selected_name
+
+    echo "Instalaciones disponibles:"
+
+    for installation_name in "${CL_INSTALLATION_NAMES[@]}"; do
+        echo "- $installation_name"
+    done
+
+    if ! read -r -p "Nombre de la instalación que quieres utilizar: " selected_name; then
+        echo
+        echo "Error: No se ha seleccionado ninguna instalación."
+        return 1
+    fi
+
+    if [[ -z "${CL_INSTALLATIONS[$selected_name]+x}" ]]; then
+        echo "Error: La instalación indicada no existe."
+        return 1
+    fi
+
+    CL_SELECTED_INSTALLATION="$selected_name"
+    CL_SELECTED_PATH="${CL_INSTALLATIONS[$selected_name]}"
+
+    echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
+    echo "Ruta: $CL_SELECTED_PATH"
+}
+
 # Main function.
 cl_main() {
     cl_show_info
 
     if ! cl_check_dependencies; then
-        exit 1
+        return 1
     fi
 
     echo "Todas las dependencias están instaladas."
+
+    if [[ ! -f "$CL_CONFIG_FILE" ]]; then
+        echo "No existe una configuración. Vamos a crearla."
+
+        if ! cl_setup_config; then
+            echo "Error: No se pudo crear la configuración."
+            return 1
+        fi
+    fi
+
+    if ! cl_load_config; then
+        echo "Error: No se pudo cargar la configuración."
+        return 1
+    fi
+
+    echo "Configuración cargada correctamente."
+    echo "Instalaciones configuradas: ${#CL_INSTALLATIONS[@]}"
 
     if cl_detect_current_wordpress; then
         echo "Continuando con la instalación detectada."
     else
         echo "Será necesario seleccionar una instalación de WordPress."
-    fi
+
+        if ! cl_select_installation; then
+            return 1
+        fi
+fi
 }
 
 # Start the application only when executed directly.
