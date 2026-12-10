@@ -133,6 +133,94 @@ cl_detect_current_wordpress() {
     fi
 }
 
+# Register a new WordPress installation.
+cl_register_installation() {
+    local installation_name="$1"
+    local installation_path="$2"
+    local temp_file
+
+    if [[ -n "${CL_INSTALLATIONS[$installation_name]+x}" ]]; then
+        echo "Error: Ya existe una instalación con ese nombre."
+        return 1
+    fi
+
+    if ! cl_is_wordpress "$installation_path"; then
+        echo "Error: No se ha encontrado una instalación de WordPress en esa ruta."
+        return 1
+    fi
+
+    if ! temp_file=$(mktemp "${CL_CONFIG_DIR}/.cl-maintenance.conf.XXXXXX"); then
+        echo "Error: No se pudo crear el archivo temporal de configuración."
+        return 1
+    fi
+
+    if ! cat -- "$CL_CONFIG_FILE" > "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo copiar la configuración actual."
+        return 1
+    fi
+
+    if ! printf '%s=%s\n' "$installation_name" "$installation_path" >> "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo añadir la instalación."
+        return 1
+    fi
+
+    if ! mv -- "$temp_file" "$CL_CONFIG_FILE"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo actualizar la configuración."
+        return 1
+    fi
+
+    CL_INSTALLATIONS["$installation_name"]="$installation_path"
+    CL_INSTALLATION_NAMES+=("$installation_name")
+
+    echo "Instalación '$installation_name' guardada correctamente."
+}
+
+# Ask the user for a new WordPress installation.
+cl_add_installation() {
+    local installation_name
+    local installation_path
+
+    if ! read -r -p "Nombre para la instalación: " installation_name; then
+        echo
+        echo "Error: No se ha indicado ningún nombre."
+        return 1
+    fi
+
+    if [[ ! "$installation_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+        echo "Error: El nombre solo puede contener letras, números, guiones y guiones bajos."
+        return 1
+    fi
+
+    if ! read -r -p "Ruta absoluta de WordPress: " installation_path; then
+        echo
+        echo "Error: No se ha indicado ninguna ruta."
+        return 1
+    fi
+
+    if [[ "$installation_path" != /* ]]; then
+        echo "Error: La ruta debe ser absoluta."
+        return 1
+    fi
+
+    if [[ ! -d "$installation_path" ]]; then
+        echo "Error: El directorio indicado no existe."
+        return 1
+    fi
+
+    if ! cl_register_installation "$installation_name" "$installation_path"; then
+        return 1
+    fi
+
+    CL_SELECTED_INSTALLATION="$installation_name"
+    CL_SELECTED_PATH="$installation_path"
+
+    echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
+    echo "Ruta: $CL_SELECTED_PATH"
+}
+
 # Create the initial configuration file.
 cl_setup_config() {
     local installation_name
@@ -340,6 +428,45 @@ cl_select_installation() {
     echo "Ruta: $CL_SELECTED_PATH"
 }
 
+# Choose a WordPress installation.
+cl_choose_installation() {
+    local option
+
+    while true; do
+        echo
+        echo "1. Seleccionar una instalación configurada"
+        echo "2. Introducir la ruta de otra instalación"
+        echo "0. Volver a salir"
+        echo
+
+        if ! read -r -p "Selecciona una opción: " option; then
+            echo
+            echo "Error: No se ha seleccionado ninguna opción."
+            return 1
+        fi
+
+        case "$option" in
+            1)
+                if cl_select_installation; then
+                    return 0
+                fi
+                ;;
+            2)
+                if cl_add_installation; then
+                    return 0
+                fi
+                ;;
+            0)
+                echo "Selección cancelada."
+                return 1
+                ;;
+            *)
+                echo "Opción no válida. Inténtalo de nuevo."
+                ;;
+        esac
+    done
+}
+
 # Main function.
 cl_main() {
     cl_show_info
@@ -370,9 +497,7 @@ cl_main() {
     if cl_detect_current_wordpress; then
         echo "Continuando con la instalación detectada."
     else
-        echo "Será necesario seleccionar una instalación de WordPress."
-
-        if ! cl_select_installation; then
+        if ! cl_choose_installation; then
             return 1
         fi
     fi
