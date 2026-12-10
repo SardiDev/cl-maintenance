@@ -22,6 +22,59 @@ cl_show_info() {
     echo "======================================"
 }
 
+# Display the main menu.
+cl_show_menu() {
+    echo
+    echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
+    echo
+    echo "1. Crear copia de seguridad"
+    echo "2. Comprobar actualizaciones"
+    echo "3. Actualizar WordPress"
+    echo "4. Actualizar plugins"
+    echo "5. Actualizar temas"
+    echo "0. Salir"
+}
+
+# Handle the main menu.
+cl_main_menu() {
+    local option
+
+    while true; do
+        cl_show_menu
+
+        if ! read -r -p "Selecciona una opción: " option; then
+            echo
+            echo "Saliendo de cl-maintenance."
+            break
+        fi
+
+        case "$option" in
+            1)
+                echo "Funcionalidad pendiente: copias de seguridad."
+                ;;
+            2)
+                echo "Funcionalidad pendiente: comprobación de actualizaciones."
+                ;;
+            3)
+                echo "Funcionalidad pendiente: actualización de WordPress."
+                ;;
+            4)
+                echo "Funcionalidad pendiente: actualización de plugins."
+                ;;
+            5)
+                echo "Funcionalidad pendiente: actualización de temas."
+                ;;
+            0)
+                echo "Saliendo de cl-maintenance."
+                break
+                ;;
+            *)
+                echo "Opción no válida. Inténtalo de nuevo."
+                ;;
+        esac
+    done
+}
+
 # Check if a command is available.
 cl_check_command() {
     local command_name="$1"
@@ -322,7 +375,9 @@ cl_main() {
         if ! cl_select_installation; then
             return 1
         fi
-fi
+    fi
+
+    cl_main_menu
 }
 
 # Start the application only when executed directly.
