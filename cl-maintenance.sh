@@ -26,6 +26,8 @@ cl_show_info() {
 cl_show_menu() {
     echo
     echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
+    echo "Directorio de copias: $CL_BACKUP_DIR"
+    echo "Formato de copias: $CL_COMPRESSION"
     echo
     echo "1. Copia completa"
     echo "2. Copia solo de la base de datos"
@@ -233,6 +235,7 @@ cl_setup_config() {
     local installation_count=0
     local -A added_names=()
     local temp_file
+    local backup_dir
 
     if [[ -e "$CL_CONFIG_FILE" ]]; then
         echo "Error: El archivo de configuración ya existe."
@@ -251,6 +254,62 @@ cl_setup_config() {
 
     echo "Configuración inicial de cl-maintenance"
     echo "Añade las instalaciones WordPress que quieras administrar."
+    echo
+    read -r -p "Directorio para guardar las copias de seguridad: " backup_dir
+
+    if [[ -z "$backup_dir" ]]; then
+        echo "Error: No se ha indicado ningún directorio."
+        rm -f -- "$temp_file"
+        return 1
+    fi
+
+    if [[ "$backup_dir" != /* ]]; then
+        echo "Error: La ruta del directorio de copias debe ser absoluta."
+        rm -f -- "$temp_file"
+        return 1
+    fi
+
+    if [[ ! -d "$backup_dir" ]]; then
+        local create_dir
+
+        read -r -p "El directorio no existe. ¿Quieres crearlo? [s/N]: " create_dir
+
+        if [[ ! "$create_dir" =~ ^[sS]([iI])?$ ]]; then
+            echo "Creación del directorio cancelada."
+            rm -f -- "$temp_file"
+            return 1
+        fi
+
+        if ! mkdir -p -- "$backup_dir"; then
+            echo "Error: No se pudo crear el directorio."
+            rm -f -- "$temp_file"
+            return 1
+        fi
+    fi
+
+    if [[ ! -d "$backup_dir" ]]; then
+        echo "Error: El directorio indicado no existe."
+        rm -f -- "$temp_file"
+        return 1
+    fi
+
+    if [[ ! -w "$backup_dir" ]]; then
+        echo "Error: No tienes permisos de escritura en ese directorio."
+        rm -f -- "$temp_file"
+        return 1
+    fi
+
+    if ! printf 'BACKUP_DIR=%s\n' "$backup_dir" > "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo guardar el directorio de copias."
+        return 1
+    fi
+
+    if ! printf 'COMPRESSION=zip\n' >> "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo guardar la preferencia de compresión."
+        return 1
+    fi
 
     while true; do
         if ! read -r -p "Nombre de la instalación: " installation_name; then
@@ -331,6 +390,10 @@ cl_load_config() {
     local installation_path
     local extra
     local line_number=0
+    local backup_dir=""
+    local compression=""
+    local backup_dir_found=false
+    local compression_found=false
 
     if [[ ! -f "$CL_CONFIG_FILE" ]]; then
         echo "Error: No se encuentra el archivo de configuración."
@@ -344,6 +407,28 @@ cl_load_config() {
         line_number=$((line_number + 1))
 
         if [[ -z "$line" || "$line" == \#* ]]; then
+            continue
+        fi
+
+        if [[ "$line" == BACKUP_DIR=* ]]; then
+            if [[ "$backup_dir_found" == true ]]; then
+                echo "Error: BACKUP_DIR está duplicado en la configuración (línea $line_number)."
+                return 1
+            fi
+
+            backup_dir="${line#BACKUP_DIR=}"
+            backup_dir_found=true
+            continue
+        fi
+
+        if [[ "$line" == COMPRESSION=* ]]; then
+            if [[ "$compression_found" == true ]]; then
+                echo "Error: COMPRESSION está duplicado en la configuración (línea $line_number)."
+                return 1
+            fi
+
+            compression="${line#COMPRESSION=}"
+            compression_found=true
             continue
         fi
 
@@ -383,6 +468,30 @@ cl_load_config() {
         CL_INSTALLATION_NAMES+=("$installation_name")
 
     done < "$CL_CONFIG_FILE"
+
+
+    if [[ "$backup_dir_found" != true || -z "$backup_dir" ]]; then
+        echo "Error: BACKUP_DIR no está configurado o está vacío."
+        return 1
+    fi
+
+    if [[ ! -d "$backup_dir" || ! -w "$backup_dir" ]]; then
+        echo "Error: El directorio de copias no existe o no tiene permisos de escritura."
+        return 1
+    fi
+
+    if [[ "$compression_found" != true || -z "$compression" ]]; then
+        echo "Error: COMPRESSION no está configurado o está vacío."
+        return 1
+    fi
+
+    if [[ "$compression" != "zip" ]]; then
+        echo "Error: El formato de compresión configurado no es válido: $compression"
+        return 1
+    fi
+
+    CL_BACKUP_DIR="$backup_dir"
+    CL_COMPRESSION="$compression"
 
     if [[ ${#CL_INSTALLATIONS[@]} -eq 0 ]]; then
         echo "Error: No hay instalaciones configuradas."

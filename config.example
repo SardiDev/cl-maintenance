@@ -1,3 +1,7 @@
+# Backup configuration
+BACKUP_DIR=/var/backups/cl-maintenance
+COMPRESSION=zip
+
 # WordPress installations
 # Format: installation_name=absolute_path
 
