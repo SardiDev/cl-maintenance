@@ -27,11 +27,12 @@ cl_show_menu() {
     echo
     echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
     echo
-    echo "1. Crear copia de seguridad"
-    echo "2. Comprobar actualizaciones"
-    echo "3. Actualizar WordPress"
-    echo "4. Actualizar plugins"
-    echo "5. Actualizar temas"
+    echo "1. Copia completa"
+    echo "2. Copia solo de la base de datos"
+    echo "3. Copia de la base de datos y wp-content"
+    echo "4. Consultar actualizaciones disponibles"
+    echo "5. Actualizar WordPress, plugins o temas"
+    echo "6. Seleccionar otra instalación o revisar configuración"
     echo "0. Salir"
 }
 
@@ -50,19 +51,22 @@ cl_main_menu() {
 
         case "$option" in
             1)
-                echo "Funcionalidad pendiente: copias de seguridad."
+                echo "Funcionalidad pendiente: copia completa."
                 ;;
             2)
-                echo "Funcionalidad pendiente: comprobación de actualizaciones."
+                echo "Funcionalidad pendiente: copia de la base de datos."
                 ;;
             3)
-                echo "Funcionalidad pendiente: actualización de WordPress."
+                echo "Funcionalidad pendiente: copia de la base de datos y wp-content."
                 ;;
             4)
-                echo "Funcionalidad pendiente: actualización de plugins."
+                echo "Funcionalidad pendiente: consultar actualizaciones."
                 ;;
             5)
-                echo "Funcionalidad pendiente: actualización de temas."
+                echo "Funcionalidad pendiente: menú de actualizaciones."
+                ;;
+            6)
+                echo "Funcionalidad pendiente: selección de instalación y configuración."
                 ;;
             0)
                 echo "Saliendo de cl-maintenance."
