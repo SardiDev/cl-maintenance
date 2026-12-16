@@ -27,7 +27,8 @@ cl_show_menu() {
     echo
     echo "Instalación seleccionada: $CL_SELECTED_INSTALLATION"
     echo "Directorio de copias: $CL_BACKUP_DIR"
-    echo "Formato de copias: $CL_COMPRESSION"
+    echo "Formato de copias: $CL_BACKUP_FORMAT"
+    echo "Nivel de compresión: $CL_COMPRESSION_LEVEL"
     echo
     echo "1. Copia completa"
     echo "2. Copia solo de la base de datos"
@@ -339,9 +340,15 @@ cl_setup_config() {
         return 1
     fi
 
-    if ! printf 'COMPRESSION=zip\n' >> "$temp_file"; then
+    if ! printf 'BACKUP_FORMAT=zip\n' >> "$temp_file"; then
         rm -f -- "$temp_file"
-        echo "Error: No se pudo guardar la preferencia de compresión."
+        echo "Error: No se pudo guardar el formato de las copias."
+        return 1
+    fi
+
+    if ! printf 'COMPRESSION_LEVEL=6\n' >> "$temp_file"; then
+        rm -f -- "$temp_file"
+        echo "Error: No se pudo guardar el nivel de compresión."
         return 1
     fi
 
@@ -437,9 +444,11 @@ cl_load_config() {
     local extra
     local line_number=0
     local backup_dir=""
-    local compression=""
+    local backup_format=""
+    local compression_level=""
+    local backup_format_found=false
+    local compression_level_found=false
     local backup_dir_found=false
-    local compression_found=false
     local path_status
 
     if [[ ! -f "$CL_CONFIG_FILE" ]]; then
@@ -468,14 +477,25 @@ cl_load_config() {
             continue
         fi
 
-        if [[ "$line" == COMPRESSION=* ]]; then
-            if [[ "$compression_found" == true ]]; then
-                echo "Error: COMPRESSION está duplicado en la configuración (línea $line_number)."
+        if [[ "$line" == BACKUP_FORMAT=* ]]; then
+            if [[ "$backup_format_found" == true ]]; then
+                echo "Error: BACKUP_FORMAT está duplicado en la configuración (línea $line_number)."
                 return 1
             fi
 
-            compression="${line#COMPRESSION=}"
-            compression_found=true
+            backup_format="${line#BACKUP_FORMAT=}"
+            backup_format_found=true
+            continue
+        fi
+
+        if [[ "$line" == COMPRESSION_LEVEL=* ]]; then
+            if [[ "$compression_level_found" == true ]]; then
+                echo "Error: COMPRESSION_LEVEL está duplicado en la configuración (línea $line_number)."
+                return 1
+            fi
+
+            compression_level="${line#COMPRESSION_LEVEL=}"
+            compression_level_found=true
             continue
         fi
 
@@ -547,18 +567,29 @@ cl_load_config() {
         fi
     done
 
-    if [[ "$compression_found" != true || -z "$compression" ]]; then
-        echo "Error: COMPRESSION no está configurado o está vacío."
+    if [[ "$backup_format_found" != true || -z "$backup_format" ]]; then
+        echo "Error: BACKUP_FORMAT no está configurado o está vacío."
         return 1
     fi
 
-    if [[ "$compression" != "zip" ]]; then
-        echo "Error: El formato de compresión configurado no es válido: $compression"
+    if [[ "$backup_format" != "zip" ]]; then
+        echo "Error: El formato de las copias no es válido: $backup_format"
+        return 1
+    fi
+
+    if [[ "$compression_level_found" != true || -z "$compression_level" ]]; then
+        echo "Error: COMPRESSION_LEVEL no está configurado o está vacío."
+        return 1
+    fi
+
+    if [[ ! "$compression_level" =~ ^[0-9]$ ]]; then
+        echo "Error: El nivel de compresión debe ser un número entre 0 y 9."
         return 1
     fi
 
     CL_BACKUP_DIR="$backup_dir"
-    CL_COMPRESSION="$compression"
+    CL_BACKUP_FORMAT="$backup_format"
+    CL_COMPRESSION_LEVEL="$compression_level"
 
     if [[ ${#CL_INSTALLATIONS[@]} -eq 0 ]]; then
         echo "Error: No hay instalaciones configuradas."
