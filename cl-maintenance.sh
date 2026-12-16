@@ -123,6 +123,28 @@ cl_is_wordpress() {
     fi
 }
 
+# Check if two directory paths overlap.
+cl_paths_overlap() {
+    local first_path
+    local second_path
+
+    if ! first_path=$(realpath -m -- "$1"); then
+        return 2
+    fi
+
+    if ! second_path=$(realpath -m -- "$2"); then
+        return 2
+    fi
+
+    if [[ "$first_path" == "$second_path" ||
+          "$first_path" == "$second_path/"* ||
+          "$second_path" == "$first_path/"* ]]; then
+        return 0
+    fi
+
+    return 1
+}
+
 # Detect WordPress in the current working directory.
 cl_detect_current_wordpress() {
     local current_path="$PWD"
@@ -153,6 +175,18 @@ cl_register_installation() {
     if ! cl_is_wordpress "$installation_path"; then
         echo "Error: No se ha encontrado una instalación de WordPress en esa ruta."
         return 1
+    fi
+
+    if cl_paths_overlap "$CL_BACKUP_DIR" "$installation_path"; then
+        echo "Error: El directorio de copias no puede coincidir con una instalación WordPress, estar dentro de ella ni contenerla."
+        return 1
+    else
+        local path_status=$?
+
+        if [[ "$path_status" -ne 1 ]]; then
+            echo "Error: No se pudieron comparar las rutas."
+            return 1
+        fi
     fi
 
     if ! temp_file=$(mktemp "${CL_CONFIG_DIR}/.cl-maintenance.conf.XXXXXX"); then
@@ -347,6 +381,18 @@ cl_setup_config() {
             continue
         fi
 
+        if cl_paths_overlap "$backup_dir" "$installation_path"; then
+            echo "Error: El directorio de copias no puede coincidir con una instalación WordPress, estar dentro de ella ni contenerla."
+            continue
+        else
+            local path_status=$?
+
+            if [[ "$path_status" -ne 1 ]]; then
+                echo "Error: No se pudieron comparar las rutas."
+                continue
+            fi
+        fi
+
         if ! printf '%s=%s\n' "$installation_name" "$installation_path" >> "$temp_file"; then
             rm -f "$temp_file"
             echo "Error: No se pudo guardar la instalación."
@@ -394,6 +440,7 @@ cl_load_config() {
     local compression=""
     local backup_dir_found=false
     local compression_found=false
+    local path_status
 
     if [[ ! -f "$CL_CONFIG_FILE" ]]; then
         echo "Error: No se encuentra el archivo de configuración."
@@ -469,9 +516,13 @@ cl_load_config() {
 
     done < "$CL_CONFIG_FILE"
 
-
     if [[ "$backup_dir_found" != true || -z "$backup_dir" ]]; then
         echo "Error: BACKUP_DIR no está configurado o está vacío."
+        return 1
+    fi
+
+    if [[ "$backup_dir" != /* ]]; then
+        echo "Error: La ruta del directorio de copias debe ser absoluta."
         return 1
     fi
 
@@ -479,6 +530,22 @@ cl_load_config() {
         echo "Error: El directorio de copias no existe o no tiene permisos de escritura."
         return 1
     fi
+
+    for installation_name in "${CL_INSTALLATION_NAMES[@]}"; do
+        installation_path="${CL_INSTALLATIONS[$installation_name]}"
+
+        if cl_paths_overlap "$backup_dir" "$installation_path"; then
+            echo "Error: El directorio de copias se solapa con la instalación '$installation_name'."
+            return 1
+        else
+            path_status=$?
+
+            if [[ "$path_status" -ne 1 ]]; then
+                echo "Error: No se pudieron comparar las rutas de la instalación '$installation_name'."
+                return 1
+            fi
+        fi
+    done
 
     if [[ "$compression_found" != true || -z "$compression" ]]; then
         echo "Error: COMPRESSION no está configurado o está vacío."
