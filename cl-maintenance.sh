@@ -57,7 +57,9 @@ cl_main_menu() {
                 echo "Funcionalidad pendiente: copia completa."
                 ;;
             2)
-                echo "Funcionalidad pendiente: copia de la base de datos."
+                if ! cl_backup_database; then
+                    echo "La copia de seguridad ha fallado."
+                fi
                 ;;
             3)
                 echo "Funcionalidad pendiente: copia de la base de datos y wp-content."
@@ -107,6 +109,11 @@ cl_check_dependencies(){
 
     if ! cl_check_command "tar"; then
         echo "Error: tar no está instalado."
+        return 1
+    fi
+
+    if ! cl_check_command "zip"; then
+        echo "Error: zip no está instalado."
         return 1
     fi
 }
@@ -608,6 +615,104 @@ cl_get_installation_path() {
     fi
 
     printf '%s\n' "${CL_INSTALLATIONS[$installation_name]}"
+}
+
+# Check if enough disk space is available for a backup.
+cl_check_available_space() {
+    local required_space="$1"
+    local available_space
+
+    available_space=$(df -B1 --output=avail "$CL_BACKUP_DIR" |
+        tail -n 1 | tr -d '[:space:]') || {
+        echo "Error: No se pudo consultar el espacio disponible."
+        return 1
+    }
+
+    if [[ ! "$available_space" =~ ^[0-9]+$ ]]; then
+        echo "Error: No se pudo interpretar el espacio disponible."
+        return 1
+    fi
+
+    if (( available_space < required_space )); then
+        echo "Error: No hay espacio suficiente para realizar la copia."
+        echo "Espacio necesario: $required_space bytes."
+        echo "Espacio disponible: $available_space bytes."
+        return 1
+    fi
+
+    echo "Espacio disponible suficiente."
+    return 0
+}
+
+# Create a database backup of the selected WordPress installation.
+cl_backup_database() {
+    local backup_file
+    local temporary_file
+    local timestamp
+    local database_size
+    local required_space
+
+    if ! database_size=$(wp --path="$CL_SELECTED_PATH" db size --size_format=b); then
+        echo "Error: No se pudo obtener el tamaño de la base de datos."
+        return 1
+    fi
+
+    if [[ ! "$database_size" =~ ^[0-9]+$ ]]; then
+        echo "Error: El tamaño de la base de datos no es válido."
+        return 1
+    fi
+
+    # Estimate the required space: twice the database size plus 10 MiB.
+    required_space=$(( database_size * 2 + 10 * 1024 * 1024 ))
+
+    if ! cl_check_available_space "$required_space"; then
+        return 1
+    fi
+
+    timestamp=$(date +"%Y-%m-%d_%H-%M-%S")
+    backup_file="${CL_BACKUP_DIR}/${CL_SELECTED_INSTALLATION}_${timestamp}_database.sql"
+    temporary_file="${backup_file}.tmp"
+
+    if [[ -e "$backup_file" || -e "$temporary_file" ]]; then
+        echo "Error: Ya existe un archivo con el nombre de esta copia."
+        return 1
+    fi
+
+    echo "Creando copia de la base de datos..."
+    echo "Instalación: $CL_SELECTED_INSTALLATION"
+    echo "Destino temporal: $temporary_file"
+
+    if ! wp --path="$CL_SELECTED_PATH" db export "$temporary_file"; then
+        echo "Error: No se pudo exportar la base de datos."
+        rm -f -- "$temporary_file"
+        return 1
+    fi
+
+    if [[ ! -s "$temporary_file" ]]; then
+        echo "Error: La exportación ha generado un archivo vacío."
+        rm -f -- "$temporary_file"
+        return 1
+    fi
+
+    if ! grep -q '^CREATE TABLE ' "$temporary_file" ||
+        ! grep -q '^INSERT INTO ' "$temporary_file"; then
+        echo "Error: El archivo SQL no contiene la estructura o los datos esperados."
+        rm -f -- "$temporary_file"
+        return 1
+    fi
+
+
+    if ! mv -- "$temporary_file" "$backup_file"; then
+        echo "Error: No se pudo finalizar la copia."
+        rm -f -- "$temporary_file"
+        return 1
+    fi
+
+    echo "Copia de la base de datos creada correctamente."
+    echo "Ubicación: $backup_file"
+    echo "Tamaño: $(du -h -- "$backup_file" | cut -f1)"
+
+    return 0
 }
 
 # Display configured WordPress installations and let the user choose one.
