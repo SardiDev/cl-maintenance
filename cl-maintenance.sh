@@ -855,6 +855,143 @@ cl_backup_files() {
 
 }
 
+# Create a full backup of a WordPress installation.
+cl_backup_full() {
+    local backup_file
+    local temporary_file
+    local work_dir
+    local timestamp
+    local database_size
+    local installation_size
+    local required_space
+    local database_file
+    local archive_contents
+
+    if ! database_size=$(wp --path="$CL_SELECTED_PATH" db size --size_format=b); then
+        echo "Error: No se pudo obtener el tamaño de la base de datos."
+        return 1
+    fi
+
+    if [[ ! "$database_size" =~ ^[0-9]+$ ]]; then
+        echo "Error: El tamaño de la base de datos no es válido."
+        return 1
+    fi
+
+    if ! installation_size=$(du -sb -- "$CL_SELECTED_PATH" | cut -f1); then
+        echo "Error: No se pudo obtener el tamaño de la instalación WordPress."
+        return 1
+    fi
+
+    if [[ ! "$installation_size" =~ ^[0-9]+$ ]]; then
+        echo "Error: El tamaño de la instalación no es válido."
+        return 1
+    fi
+
+    # Estimate the required space for the full backup.
+    required_space=$(( installation_size + database_size * 2 + 10 * 1024 * 1024 ))
+
+    if ! cl_check_available_space "$required_space"; then
+        return 1
+    fi
+
+    timestamp=$(date +"%Y-%m-%d_%H-%M-%S")
+    backup_file="${CL_BACKUP_DIR}/${CL_SELECTED_INSTALLATION}_${timestamp}_full.zip"
+    temporary_file="${backup_file}.tmp"
+
+    if [[ -e "$backup_file" || -e "$temporary_file" ]]; then
+        echo "Error: Ya existe un archivo con el nombre de esta copia."
+        return 1
+    fi
+
+    if ! work_dir=$(mktemp -d -- "$CL_BACKUP_DIR/.cl-maintenance-XXXXXX"); then
+        echo "Error: No se pudo crear el directorio temporal."
+        return 1
+    fi
+
+    database_file="${work_dir}/database.sql"
+
+    echo "Creando copia de la base de datos..."
+    echo "Instalación: $CL_SELECTED_INSTALLATION"
+
+    if ! wp --path="$CL_SELECTED_PATH" db export "$database_file"; then
+        echo "Error: No se pudo exportar la base de datos."
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    if [[ ! -s "$database_file" ]]; then
+        echo "Error: La exportación ha generado un archivo vacío."
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    # Check basic SQL integrity.
+    if ! grep -q '^CREATE TABLE ' "$database_file" ||
+        ! grep -q '^INSERT INTO ' "$database_file"; then
+        echo "Error: El archivo SQL no contiene la estructura o los datos esperados."
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    echo "Comprimiendo todos los archivos de WordPress..."
+
+    if ! (cd -- "$CL_SELECTED_PATH" && zip -r "-$CL_COMPRESSION_LEVEL" "$temporary_file" .); then
+        echo "Error: No se pudieron comprimir los archivos de WordPress."
+        rm -rf -- "$work_dir"
+        rm -f -- "$temporary_file"
+        return 1
+    fi
+
+    echo "Añadiendo la base de datos al archivo ZIP..."
+
+    if ! zip "-$CL_COMPRESSION_LEVEL" -j "$temporary_file" "$database_file"; then
+        echo "Error: No se pudo añadir la base de datos al archivo ZIP."
+        rm -f -- "$temporary_file"
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    if [[ ! -s "$temporary_file" ]] || ! unzip -t "$temporary_file"; then
+        echo "Error: El archivo ZIP no ha superado la comprobación de integridad."
+        rm -f -- "$temporary_file"
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    if ! archive_contents=$(unzip -Z1 "$temporary_file"); then
+        echo "Error: No se pudo consultar el contenido del archivo ZIP."
+        rm -f -- "$temporary_file"
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    if ! grep -Eq '^(\./)?database\.sql$' <<< "$archive_contents" ||
+        ! grep -Eq '^(\./)?wp-admin/' <<< "$archive_contents" ||
+        ! grep -Eq '^(\./)?wp-content/' <<< "$archive_contents" ||
+        ! grep -Eq '^(\./)?wp-includes/' <<< "$archive_contents" ||
+        ! grep -Eq '^(\./)?wp-config\.php$' <<< "$archive_contents"; then
+        echo "Error: El archivo ZIP no contiene todos los elementos esperados."
+        rm -f -- "$temporary_file"
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    if ! mv -- "$temporary_file" "$backup_file"; then
+        echo "Error: No se pudo finalizar la copia."
+        rm -f -- "$temporary_file"
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    rm -rf -- "$work_dir"
+
+    echo "Copia completa creada correctamente."
+    echo "Ubicación: $backup_file"
+    echo "Tamaño: $(du -h -- "$backup_file" | cut -f1)"
+
+    return 0
+}
+
 # Display configured WordPress installations and let the user choose one.
 cl_select_installation() {
     local installation_name
