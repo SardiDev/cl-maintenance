@@ -54,7 +54,9 @@ cl_main_menu() {
 
         case "$option" in
             1)
-                echo "Funcionalidad pendiente: copia completa."
+                if ! cl_backup_full; then
+                    echo "La copia de seguridad ha fallado."
+                fi
                 ;;
             2)
                 if ! cl_backup_database; then
@@ -62,7 +64,9 @@ cl_main_menu() {
                 fi
                 ;;
             3)
-                echo "Funcionalidad pendiente: copia de la base de datos y wp-content."
+                if ! cl_backup_files; then
+                    echo "La copia de seguridad ha fallado."
+                fi
                 ;;
             4)
                 echo "Funcionalidad pendiente: consultar actualizaciones."
@@ -92,6 +96,15 @@ cl_check_command() {
         return 0
     else
         return 1
+    fi
+}
+
+# Execute WP-CLI with the appropriate root option.
+cl_wp() {
+    if (( EUID == 0 )); then
+        command wp --allow-root "$@"
+    else
+        command wp "$@"
     fi
 }
 
@@ -687,7 +700,7 @@ cl_backup_database() {
     echo "Instalación: $CL_SELECTED_INSTALLATION"
     echo "Destino temporal: $temporary_file"
 
-    if ! wp --path="$CL_SELECTED_PATH" db export "$temporary_file"; then
+    if ! cl_wp --path="$CL_SELECTED_PATH" db export "$temporary_file"; then
         echo "Error: No se pudo exportar la base de datos."
         rm -f -- "$temporary_file"
         return 1
@@ -778,7 +791,7 @@ cl_backup_files() {
     echo "Creando copia de la base de datos..."
     echo "Instalación: $CL_SELECTED_INSTALLATION"
 
-    if ! wp --path="$CL_SELECTED_PATH" db export "$database_file"; then
+    if ! cl_wp --path="$CL_SELECTED_PATH" db export "$database_file"; then
         echo "Error: No se pudo exportar la base de datos."
         rm -rf -- "$work_dir"
         return 1
@@ -913,7 +926,7 @@ cl_backup_full() {
     echo "Creando copia de la base de datos..."
     echo "Instalación: $CL_SELECTED_INSTALLATION"
 
-    if ! wp --path="$CL_SELECTED_PATH" db export "$database_file"; then
+    if ! cl_wp --path="$CL_SELECTED_PATH" db export "$database_file"; then
         echo "Error: No se pudo exportar la base de datos."
         rm -rf -- "$work_dir"
         return 1
